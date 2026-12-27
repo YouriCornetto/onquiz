@@ -21,6 +21,12 @@
     .replace(/[^\p{L}\p{N}]+/gu, " ").trim().replace(/^(de|het|een|the) /, "");
   Q.pts = n => (n > 0 ? "+" : n < 0 ? "−" : "") + Math.abs(n);
   Q.score = n => (n < 0 ? "−" : "") + Math.abs(n);
+  Q.price = t => { // "€ 1.299,95" wordt 1299.95
+    let x = String(t ?? "").replace(/[€\s]/g, "").replace(/,-+$/, "");
+    if (x.includes(",")) x = x.replace(/\./g, "").replace(",", "."); else if (/^\d{1,3}(\.\d{3})+$/.test(x)) x = x.replace(/\./g, "");
+    return /^\d+(\.\d+)?$/.test(x) ? +x : null;
+  };
+  Q.euro = n => "€\u00a0" + n.toLocaleString("nl-NL", Number.isInteger(n) ? {} : { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   Q.parse = (s, d) => { try { return s ? JSON.parse(s) : d; } catch { return d; } };
   Q.setPath = (tree, path, val) => {
     const p = path.split("/"), last = p.pop(); let o = tree;

@@ -1,3 +1,4 @@
+// Gegevens van je Firebase-project. Deze mogen openbaar zijn; de beveiliging zit in de databaseregels.
 window.QUIZ_CONFIG = {
   titel: "Oud & Nieuw Quiz",
   firebase: {

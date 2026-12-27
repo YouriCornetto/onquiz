@@ -32,12 +32,30 @@
     show(app, h("h1", {}, "Hoe heet jullie team?"), h("p", { class: "muted" }, "Gebruik één telefoon per team."),
       h("form", { onsubmit: go }, h("label", { for: "naam" }, "Teamnaam"), inp, err, h("button", { class: "big" }, "Meedoen")));
   }
+  function order(q, cur) { // slepen aan de greep of met de pijltjes
+    const known = cur.split(",").filter(k => q.order.some(o => o.k === k)), keys = known.length === q.order.length ? known : q.order.map(o => o.k), pics = img && img.qid === q.id && img.items || {};
+    const list = h("ol", { class: "sort" }), now = () => [...list.children].map(e => e.dataset.k).join(",");
+    const changed = () => { [...list.children].forEach((e, i, a) => { e.querySelector("i").textContent = i + 1; e.querySelector(".up").disabled = !i; e.querySelector(".dn").disabled = i === a.length - 1; }); };
+    const later = () => { changed(); draft = now(); note = "Nog niet opgeslagen…"; status(); clearTimeout(timer); timer = setTimeout(() => send(now()), 700); };
+    keys.forEach(k => { const o = q.order.find(x => x.k === k), li = h("li", { "data-k": k });
+      const grip = h("span", { class: "grip", "aria-hidden": "true" }, "⠿");
+      grip.addEventListener("pointerdown", e => { e.preventDefault(); grip.setPointerCapture(e.pointerId); li.classList.add("drag"); const before = now();
+        const mv = ev => { const r = li.getBoundingClientRect(), p = li.previousElementSibling, n = li.nextElementSibling;
+          if (p && ev.clientY < p.getBoundingClientRect().top + p.offsetHeight / 2) p.before(li); else if (n && ev.clientY > n.getBoundingClientRect().top + n.offsetHeight / 2) n.after(li); if (r.top !== li.getBoundingClientRect().top) { try { grip.setPointerCapture(ev.pointerId); } catch {} changed(); } };
+        const up = () => { removeEventListener("pointermove", mv); removeEventListener("pointerup", up); removeEventListener("pointercancel", up); li.classList.remove("drag"); if (now() !== before) later(); };
+        addEventListener("pointermove", mv); addEventListener("pointerup", up); addEventListener("pointercancel", up); });
+      li.append(h("i", {}, ""), pics[k] ? h("img", { src: pics[k], alt: "" }) : "", h("span", { class: "nm" }, o.name), h("button", { type: "button", class: "up", "aria-label": o.name + " omhoog", onclick: () => { if (li.previousElementSibling) { li.previousElementSibling.before(li); later(); } } }, "↑"), h("button", { type: "button", class: "dn", "aria-label": o.name + " omlaag", onclick: () => { if (li.nextElementSibling) { li.nextElementSibling.after(li); later(); } } }, "↓"), grip); list.append(li); });
+    changed();
+    return h("div", {}, h("p", { class: "muted end" }, "Goedkoopste bovenaan"), list, h("p", { class: "muted end" }, "Duurste onderaan"), h("button", { class: "big", onclick: () => send(now()) }, "Verstuur"));
+  }
   function question(v, open) {
     const q = v.q, cur = draft ?? mine ?? "";
     const parts = [h("p", { class: "kick" }, `Vraag ${q.num} van ${q.total}`), h("h1", {}, q.text), q.quote ? h("blockquote", {}, q.quote) : null,
-      q.img && img && img.qid === q.id ? h("img", { src: img.data, alt: "Foto bij de vraag" }) : null];
-    if (!open) return show(app, parts, h("p", { class: "status" }, "Antwoorden gesloten."), h("p", { class: "mine" }, mine ? "Jullie antwoord: " + mine : "Jullie hebben niets ingestuurd."));
-    if (q.options) parts.push(q.quote ? h("p", { class: "muted" }, "Van wie is dit antwoord?") : null, h("div", { class: "opts" + (q.quote ? " names" : "") }, q.options.map(o =>
+      q.img && img && img.qid === q.id && img.data ? h("img", { src: img.data, alt: "Foto bij de vraag" }) : null];
+    const names = a => q.order ? a.split(",").map(k => (q.order.find(o => o.k === k) || {}).name).join(" → ") : a;
+    if (!open) return show(app, parts, h("p", { class: "timeup" }, "De tijd is op!"), h("p", { class: "mine" }, mine ? "Jullie antwoord: " + names(mine) : "Jullie hebben niets ingestuurd."));
+    if (q.again) parts.push(h("p", { class: "again" }, "Jullie mogen deze vraag opnieuw beantwoorden."));
+    if (q.order) parts.push(order(q, cur)); else if (q.options) parts.push(q.quote ? h("p", { class: "muted" }, "Van wie is dit antwoord?") : null, h("div", { class: "opts" + (q.quote ? " names" : "") }, q.options.map(o =>
       h("button", { class: "opt", "aria-pressed": String(o === cur), onclick: e => { app.querySelectorAll(".opt").forEach(b => b.setAttribute("aria-pressed", String(b === e.currentTarget))); send(o); } }, o))));
     else { const inp = h("input", { id: "ant", maxlength: 200, autocomplete: "off", value: cur, oninput: () => { draft = inp.value; note = "Nog niet opgeslagen…"; status(); clearTimeout(timer); timer = setTimeout(() => send(inp.value), 900); } });
       parts.push(h("form", { onsubmit: e => { e.preventDefault(); inp.blur(); send(inp.value); } }, h("label", { for: "ant" }, "Jullie antwoord"), inp, h("button", { class: "big" }, "Verstuur"))); }
@@ -50,10 +68,11 @@
     if (key === screen && !force) return status(); screen = key;
     if (!joined) return join();
     if (v.phase === "question" || v.phase === "locked") return question(v, v.phase === "question");
-    if (v.phase === "reveal") { const r = (v.results || []).find(x => x.id === team) || {};
-      return show(app, h("p", { class: "kick" }, `Vraag ${v.q.num} van ${v.q.total}`), h("h1", {}, r.excl ? "Eigen teamgenoot: geen punten" : r.ok ? "Goed! +1" : "Helaas, geen punt"),
-        h("p", { class: "ans" }, v.answer), h("p", { class: "mine" }, r.ans ? "Jullie antwoord: " + r.ans : "Jullie hebben niets ingestuurd.")); }
-    if (v.phase === "intro") return show(app, h("p", { class: "kick" }, `Ronde ${v.round.n} van ${v.round.of}`), h("h1", {}, v.round.title), h("p", {}, v.round.type === "personal" ? "Raad wie welk antwoord gaf. Is het iemand uit jullie eigen team? Dan krijgen jullie geen punt." : "De eerste vraag komt eraan."));
+    if (v.phase === "review") return show(app, h("h1", {}, "Alle vragen gehad!"), h("p", {}, "De antwoorden worden nagekeken."));
+    if (v.phase === "answers") { const i = v.teams.findIndex(t => t.id === team);
+      return show(app, h("p", { class: "kick" }, v.round.title), h("h1", {}, i < 0 ? "De antwoorden" : v.sum[i] === 1 ? "Jullie hebben 1 punt" : `Jullie hebben ${v.sum[i]} punten`), h("ol", { class: "review" }, v.list.map((x, n) => { const r = x.res[i] || {};
+        return h("li", { class: r.pts ? "ok" : null }, h("small", {}, `${n + 1}. ${x.text}${x.quote ? " · " + x.quote : ""}`), h("b", {}, x.answer), h("span", {}, r.ans ? "Jullie: " + r.ans : "Niets ingestuurd"), h("em", {}, r.excl ? "eigen team" : r.max > 1 ? `${r.pts} van ${r.max}` : r.pts ? "+1" : "0")); }))); }
+    if (v.phase === "intro") return show(app, h("p", { class: "kick" }, `Ronde ${v.round.n} van ${v.round.of}`), h("h1", {}, v.round.title), h("p", {}, v.round.type === "personal" ? "Raad wie welk antwoord gaf. Is het iemand uit jullie eigen team? Dan krijgen jullie geen punt." : v.round.type === "price" ? "Zet de voorwerpen op volgorde van prijs. Het goedkoopste komt bovenaan." : "De eerste vraag komt eraan."));
     if (v.phase === "standings" || v.phase === "final") return show(app, h("h1", {}, v.phase === "final" ? "Eindstand" : "Tussenstand"), v.hidden ? h("p", { class: "muted" }, "Kijk naar de tv voor de onthulling.") : null,
       h("ol", { class: "mini" }, (v.table || []).map(t => h("li", { class: t.id === team ? "me" : null }, h("span", {}, t.rank + ". " + t.name), h("b", {}, Quiz.score(t.pts))))));
     show(app, h("h1", {}, "Jullie doen mee!"), h("p", {}, "Laat dit scherm openstaan. We beginnen zo."));
@@ -64,7 +83,7 @@
   function bind(force) {
     const n = view && view.q && view.q.id; if (n === qid && !force) return;
     clearTimeout(timer); if (offMine) offMine(); offMine = null; qid = n; mine = draft = null; note = "";
-    if (qid && team) offMine = store.on("answers/" + qid + "/" + team, a => { mine = a; status(); if (view.phase !== "question") render(); else if (a && draft == null && document.activeElement.id !== "ant") { render(true); } });
+    if (qid && team) offMine = store.on("answers/" + qid + "/" + team, a => { mine = a; status(); if (view.phase !== "question") render(); else if (draft == null && document.activeElement.id !== "ant") { render(true); } });
   }
   store.on("public/img", i => { img = i; render(); });
   store.on("public/view", s => { view = Quiz.parse(s, null); bind(); render(); });
