@@ -2,7 +2,13 @@
 (function () {
   const cfg = window.QUIZ_CONFIG || { firebase: {} };
   const demo = !(cfg.firebase && cfg.firebase.apiKey);
-  const Q = window.Quiz = { titel: cfg.titel || "Quiz", demo };
+  const Q = window.Quiz = { titel: cfg.titel || "Quiz", demo, versie: 5 };
+  // Draait dit scherm nog een oudere versie dan het hostscherm? Dan één keer vers laden.
+  Q.check = v => {
+    if (!v || !v.versie || v.versie <= Q.versie) return;
+    try { if (sessionStorage.quizVers === String(v.versie)) return; sessionStorage.quizVers = v.versie; } catch { return; }
+    location.replace(location.pathname + "?vers=" + v.versie);
+  };
 
   Q.h = function (tag, props, ...kids) {
     const e = document.createElement(tag);
@@ -27,6 +33,7 @@
     return /^\d+(\.\d+)?$/.test(x) ? +x : null;
   };
   Q.euro = n => "€\u00a0" + n.toLocaleString("nl-NL", Number.isInteger(n) ? {} : { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  Q.face = (faces, k, cls) => faces && faces[k] ? Q.h("img", { class: "face" + (cls ? " " + cls : ""), src: faces[k], alt: "" }) : null;
   Q.parse = (s, d) => { try { return s ? JSON.parse(s) : d; } catch { return d; } };
   Q.setPath = (tree, path, val) => {
     const p = path.split("/"), last = p.pop(); let o = tree;

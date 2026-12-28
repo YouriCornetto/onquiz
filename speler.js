@@ -1,7 +1,7 @@
 (async function () {
   const { h, show, store } = Quiz, app = document.getElementById("app"), top = document.getElementById("top"), flash = document.getElementById("flash");
   document.title = Quiz.titel; Quiz.wake();
-  let team, teams = {}, view = null, img = null, mine = null, offMine, qid, screen = "", online = true, note = "", timer, draft = null;
+  let team, teams = {}, view = null, img = null, faces = {}, mine = null, offMine, qid, screen = "", online = true, note = "", timer, draft = null;
   const fail = m => show(app, h("h1", {}, "Dat lukt niet"), h("p", {}, m));
   try { await Quiz.ready; await store.player(); } catch (e) { return fail(e.message); }
   const uid = store.uid();
@@ -32,6 +32,7 @@
     show(app, h("h1", {}, "Hoe heet jullie team?"), h("p", { class: "muted" }, "Gebruik één telefoon per team."),
       h("form", { onsubmit: go }, h("label", { for: "naam" }, "Teamnaam"), inp, err, h("button", { class: "big" }, "Meedoen")));
   }
+  const strip = (l, pics) => l.some(o => pics[o.k]) ? h("ul", { class: "pics" }, l.filter(o => pics[o.k]).map(o => h("li", {}, h("img", { src: pics[o.k], alt: "" }), h("span", {}, o.name), o.price ? h("b", {}, o.price) : null))) : null;
   function order(q, cur) { // slepen aan de greep of met de pijltjes
     const known = cur.split(",").filter(k => q.order.some(o => o.k === k)), keys = known.length === q.order.length ? known : q.order.map(o => o.k), pics = img && img.qid === q.id && img.items || {};
     const list = h("ol", { class: "sort" }), now = () => [...list.children].map(e => e.dataset.k).join(",");
@@ -53,10 +54,11 @@
     const parts = [h("p", { class: "kick" }, `Vraag ${q.num} van ${q.total}`), h("h1", {}, q.text), q.quote ? h("blockquote", {}, q.quote) : null,
       q.img && img && img.qid === q.id && img.data ? h("img", { src: img.data, alt: "Foto bij de vraag" }) : null];
     const names = a => q.order ? a.split(",").map(k => (q.order.find(o => o.k === k) || {}).name).join(" → ") : a;
-    if (!open) return show(app, parts, h("p", { class: "timeup" }, "De tijd is op!"), h("p", { class: "mine" }, mine ? "Jullie antwoord: " + names(mine) : "Jullie hebben niets ingestuurd."));
+    const pics = q.order && img && img.qid === q.id && img.items || {};
+    if (!open) return show(app, parts, h("p", { class: "timeup" }, "De tijd is op!"), h("p", { class: "mine" }, mine ? "Jullie antwoord: " + names(mine) : "Jullie hebben niets ingestuurd."), q.order ? strip((mine ? mine.split(",") : q.order.map(o => o.k)).map(k => ({ k, name: (q.order.find(o => o.k === k) || {}).name })), pics) : null);
     if (q.again) parts.push(h("p", { class: "again" }, "Jullie mogen deze vraag opnieuw beantwoorden."));
-    if (q.order) parts.push(order(q, cur)); else if (q.options) parts.push(q.quote ? h("p", { class: "muted" }, "Van wie is dit antwoord?") : null, h("div", { class: "opts" + (q.quote ? " names" : "") }, q.options.map(o =>
-      h("button", { class: "opt", "aria-pressed": String(o === cur), onclick: e => { app.querySelectorAll(".opt").forEach(b => b.setAttribute("aria-pressed", String(b === e.currentTarget))); send(o); } }, o))));
+    if (q.order) parts.push(order(q, cur)); else if (q.options) parts.push(q.quote ? h("p", { class: "muted" }, "Van wie is dit antwoord?") : null, h("div", { class: "opts" + (q.quote ? " names" : "") }, q.options.map((o, n) =>
+      h("button", { class: "opt", "aria-pressed": String(o === cur), onclick: e => { app.querySelectorAll(".opt").forEach(b => b.setAttribute("aria-pressed", String(b === e.currentTarget))); send(o); } }, q.who ? Quiz.face(faces, q.who[n]) : null, h("span", {}, o)))));
     else { const inp = h("input", { id: "ant", maxlength: 200, autocomplete: "off", value: cur, oninput: () => { draft = inp.value; note = "Nog niet opgeslagen…"; status(); clearTimeout(timer); timer = setTimeout(() => send(inp.value), 900); } });
       parts.push(h("form", { onsubmit: e => { e.preventDefault(); inp.blur(); send(inp.value); } }, h("label", { for: "ant" }, "Jullie antwoord"), inp, h("button", { class: "big" }, "Verstuur"))); }
     show(app, parts, h("p", { id: "status", class: "status", role: "status" })); status();
@@ -64,17 +66,17 @@
   function render(force) {
     header();
     const joined = team && teams[team], v = view || { phase: "lobby" };
-    const key = !joined ? "join" : JSON.stringify([v, img && img.qid, v.phase === "question" ? 0 : mine]);
+    const key = !joined ? "join" : JSON.stringify([v, img && (img.rev || img.qid), Object.keys(faces).length, v.phase === "question" ? 0 : mine]);
     if (key === screen && !force) return status(); screen = key;
     if (!joined) return join();
     if (v.phase === "question" || v.phase === "locked") return question(v, v.phase === "question");
     if (v.phase === "review") return show(app, h("h1", {}, "Alle vragen gehad!"), h("p", {}, "De antwoorden worden nagekeken."));
     if (v.phase === "answers") { const i = v.teams.findIndex(t => t.id === team);
       return show(app, h("p", { class: "kick" }, v.round.title), h("h1", {}, i < 0 ? "De antwoorden" : v.sum[i] === 1 ? "Jullie hebben 1 punt" : `Jullie hebben ${v.sum[i]} punten`), h("ol", { class: "review" }, v.list.map((x, n) => { const r = x.res[i] || {};
-        return h("li", { class: r.pts ? "ok" : null }, h("small", {}, `${n + 1}. ${x.text}${x.quote ? " · " + x.quote : ""}`), h("b", {}, x.answer), h("span", {}, r.ans ? "Jullie: " + r.ans : "Niets ingestuurd"), h("em", {}, r.excl ? "eigen team" : r.max > 1 ? `${r.pts} van ${r.max}` : r.pts ? "+1" : "0")); }))); }
+        return h("li", { class: r.pts ? "ok" : null }, h("small", {}, `${n + 1}. ${x.text}${x.quote ? " · " + x.quote : ""}`), h("b", {}, x.who ? Quiz.face(faces, x.who) : null, x.answer), x.items ? strip(x.items, img && img.items || {}) : null, h("span", {}, r.ans ? "Jullie: " + r.ans : "Niets ingestuurd"), h("em", {}, r.excl ? "eigen team" : r.max > 1 ? `${r.pts} van ${r.max}` : r.pts ? "+1" : "0")); }))); }
     if (v.phase === "intro") return show(app, h("p", { class: "kick" }, `Ronde ${v.round.n} van ${v.round.of}`), h("h1", {}, v.round.title), h("p", {}, v.round.type === "personal" ? "Raad wie welk antwoord gaf. Is het iemand uit jullie eigen team? Dan krijgen jullie geen punt." : v.round.type === "price" ? "Zet de voorwerpen op volgorde van prijs. Het goedkoopste komt bovenaan." : "De eerste vraag komt eraan."));
-    if (v.phase === "standings" || v.phase === "final") return show(app, h("h1", {}, v.phase === "final" ? "Eindstand" : "Tussenstand"), v.hidden ? h("p", { class: "muted" }, "Kijk naar de tv voor de onthulling.") : null,
-      h("ol", { class: "mini" }, (v.table || []).map(t => h("li", { class: t.id === team ? "me" : null }, h("span", {}, t.rank + ". " + t.name), h("b", {}, Quiz.score(t.pts))))));
+    if (v.phase === "standings") return show(app, h("h1", {}, "Tussenstand"), h("ol", { class: "mini" }, (v.table || []).map(t => h("li", { class: t.id === team ? "me" : null }, h("span", {}, t.rank + ". " + t.name, t.extra ? h("small", {}, t.extra) : null), h("b", {}, Quiz.score(t.pts))))));
+    if (v.phase === "final") { const w = v.table || []; return show(app, !w.length ? [h("h1", {}, "En de winnaar is…"), h("p", { class: "muted" }, "Kijk naar de tv.")] : [h("h1", {}, w.some(t => t.id === team) ? "Gewonnen! Gefeliciteerd!" : "De winnaar: " + w.map(t => t.name).join(" en ")), h("p", {}, `${Quiz.score(w[0].pts)} ${w[0].pts === 1 ? "punt" : "punten"}`)]); }
     show(app, h("h1", {}, "Jullie doen mee!"), h("p", {}, "Laat dit scherm openstaan. We beginnen zo."));
   }
   store.online(o => { online = o; header(); status(); });
@@ -85,8 +87,9 @@
     clearTimeout(timer); if (offMine) offMine(); offMine = null; qid = n; mine = draft = null; note = "";
     if (qid && team) offMine = store.on("answers/" + qid + "/" + team, a => { mine = a; status(); if (view.phase !== "question") render(); else if (draft == null && document.activeElement.id !== "ant") { render(true); } });
   }
+  store.on("public/faces", f => { faces = f || {}; render(); });
   store.on("public/img", i => { img = i; render(); });
-  store.on("public/view", s => { view = Quiz.parse(s, null); bind(); render(); });
+  store.on("public/view", s => { view = Quiz.parse(s, null); Quiz.check(view); bind(); render(); });
   let seen; store.on("public/flash", f => { const id = f ? f.id : null; if (seen !== undefined && f && id !== seen && f.team === team) {
     show(flash, h("b", {}, Quiz.pts(f.pts)), " " + (f.reason || (f.pts < 0 ? "strafpunt" : "bonuspunt"))); flash.className = "on"; setTimeout(() => flash.className = "", 6000); } seen = id; });
 })();

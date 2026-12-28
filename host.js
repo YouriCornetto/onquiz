@@ -3,8 +3,8 @@
   document.title = "Host: " + Quiz.titel;
   try { await Quiz.ready; } catch (e) { return show(root, h("p", { class: "pad" }, e.message)); }
 
-  const S = { quiz: { rounds: [], people: [] }, nav: { cur: { phase: "lobby" }, hist: [] }, marks: {}, revealed: {}, played: {}, assign: {}, adjust: {}, teams: {}, members: {}, answers: {} };
-  let tab = "play", online = true, started = false, lastQuiz = "", lastImg = null, saveT, msg = "", dirty = false;
+  const S = { quiz: { rounds: [], people: [] }, nav: { cur: { phase: "lobby" }, hist: [] }, marks: {}, revealed: {}, played: {}, assign: {}, adjust: {}, teams: {}, members: {}, answers: {}, photos: {}, faces: {} };
+  let tab = "play", online = true, started = false, lastQuiz = "", lastImg = null, lastFaces = null, busy = "", saveT, msg = "", dirty = false;
 
   // ---------- spelregels ----------
   const rounds = () => S.quiz.rounds.filter(r => r.questions.length);
@@ -31,41 +31,49 @@
     return { ok: q.answer.split("|").some(x => norm(x) && norm(x) === norm(a)) ? true : null };
   }
   const points = (r, q, t) => { const v = verdict(r, q, t); return v.pts ?? (v.ok === true ? 1 : 0); };
+  // Bijvoorbeeld: "−2 gegoogeld · +1 bonuspunt"
+  const extra = t => Object.entries(S.adjust).filter(([, a]) => a.team === t).sort((a, b) => a[0].localeCompare(b[0])).map(([, a]) => `${Quiz.pts(a.pts)} ${a.reason || (a.pts < 0 ? "straf" : "bonus") + (Math.abs(a.pts) === 1 ? "punt" : "punten")}`).join(" · ");
   function table() {
     const s = {}; Object.keys(S.teams).forEach(t => s[t] = 0);
     S.quiz.rounds.forEach(r => { if (S.revealed[r.id]) r.questions.forEach(q => { for (const t in s) s[t] += points(r, q, t); }); });
     Object.values(S.adjust).forEach(a => { if (a.team in s) s[a.team] += a.pts; });
-    const l = Object.entries(s).map(([id, pts]) => ({ id, name: S.teams[id].name, pts })).sort((a, b) => b.pts - a.pts || a.name.localeCompare(b.name));
+    const l = Object.entries(s).map(([id, pts]) => ({ id, name: S.teams[id].name, pts, extra: extra(id), faces: S.quiz.people.filter(p => S.assign[p.id] === id && S.faces[p.id]).map(p => p.id) })).sort((a, b) => b.pts - a.pts || a.name.localeCompare(b.name));
     return l.map(x => ({ ...x, rank: 1 + l.filter(y => y.pts > x.pts).length }));
   }
+  const hash = t => { let n = 7; for (let i = 0; i < t.length; i++) n = (n * 31 + t.charCodeAt(i)) | 0; return (n >>> 0).toString(36); };
   function publicState() {
     const { c, rs, ri, r, qi, q } = find(), all = rs.flatMap(x => x.questions), done = all.filter(x => S.played[x.id]).length;
-    const v = { phase: c.phase, progress: c.phase === "final" ? 1 : all.length ? done / all.length * .97 : 0 }, out = {};
+    const v = { versie: Quiz.versie, phase: c.phase, progress: c.phase === "final" ? 1 : all.length ? done / all.length * .97 : 0 }, out = {};
     let live = { qid: "-", open: false }, img = null, ans = [];
-    if (r) v.round = { title: r.title || "Ronde " + (ri + 1), type: r.type, n: ri + 1, of: rs.length, count: r.questions.length };
+    if (r) v.round = { title: r.title || "Ronde " + (ri + 1), type: r.type, n: ri + 1, of: rs.length, count: r.questions.length, photo: r.photo || "" };
     if (["question", "locked"].includes(c.phase)) {
       if (!q) v.phase = "lobby"; else {
-        v.q = { id: q.id, num: qi + 1, total: r.questions.length, text: q.text, options: optionsOf(r, q), quote: kind(r, q) === "personal" ? q.quote : null, img: !!q.img || (kind(r, q) === "order" && items(q).some(x => x.img)), order: kind(r, q) === "order" ? shuffled(q).map(x => ({ k: x.id, name: x.name })) : null, again: c.phase === "question" && !!S.played[q.id] };
+        v.q = { id: q.id, num: qi + 1, total: r.questions.length, text: q.text, options: optionsOf(r, q), quote: kind(r, q) === "personal" ? q.quote : null, who: kind(r, q) === "personal" ? S.quiz.people.filter(p => p.name).map(p => p.id) : null, img: !!q.img || (kind(r, q) === "order" && items(q).some(x => x.img)), order: kind(r, q) === "order" ? shuffled(q).map(x => ({ k: x.id, name: x.name })) : null, again: c.phase === "question" && !!S.played[q.id] };
         live = { qid: q.id, open: c.phase === "question" }; if (v.q.img) { img = { qid: q.id }; if (q.img && kind(r, q) !== "order") img.data = q.img; if (v.q.order) { img.items = {}; items(q).forEach(x => { if (x.img) img.items[x.id] = x.img; }); } }
         ans = Object.keys(S.teams).filter(t => given(q, t));
       }
     }
     if (c.phase === "answers" && r) { v.teams = Object.entries(S.teams).map(([id, t]) => ({ id, name: t.name }));
-      v.list = r.questions.map(q => ({ text: q.text, quote: kind(r, q) === "personal" ? q.quote : null, answer: answerOf(r, q), items: kind(r, q) === "order" ? sorted(q).map(x => ({ name: x.name, price: Quiz.euro(Quiz.price(x.price)) })) : null,
+      v.list = r.questions.map(q => ({ text: q.text, quote: kind(r, q) === "personal" ? q.quote : null, answer: answerOf(r, q), who: kind(r, q) === "personal" ? q.person : null, items: kind(r, q) === "order" ? sorted(q).map(x => ({ k: x.id, name: x.name, price: Quiz.euro(Quiz.price(x.price)) })) : null,
         res: v.teams.map(({ id }) => { const x = verdict(r, q, id); return { ans: readable(r, q, given(q, id)), pts: points(r, q, id), max: maxPts(r, q), excl: !!x.excl, n: x.n ?? null, of: x.of ?? null }; }) }));
+      const pics = r.questions.filter(q => kind(r, q) === "order").flatMap(items).filter(x => x.img); if (pics.length) img = { qid: "ronde-" + r.id, items: Object.fromEntries(pics.map(x => [x.id, x.img])) };
       v.sum = v.teams.map(({ id }) => r.questions.reduce((n, q) => n + points(r, q, id), 0)); }
     if (c.phase === "standings") v.table = table();
-    if (c.phase === "final") { const t = table(), n = Math.min(c.step || 0, t.length); v.table = n ? t.slice(-n) : []; v.hidden = t.length - n; }
+    if (c.phase === "final") { v.hidden = !c.step; v.table = c.step ? table().filter(x => x.rank === 1) : []; }
     out["public/view"] = JSON.stringify(v); out["public/live"] = live; out["public/answered"] = JSON.stringify(ans);
-    const key = img ? JSON.stringify(img).length + img.qid : ""; if (key !== lastImg) { out["public/img"] = img; lastImg = key; }
+    const key = img ? img.qid + hash(JSON.stringify(img)) : ""; if (img) img.rev = key;
+    // Portretten staan alleen openbaar zolang ze ergens in beeld zijn.
+    const show = ["standings", "final"].includes(v.phase) || r && r.type === "personal" && ["intro", "question", "locked", "review", "answers"].includes(v.phase);
+    const faces = show && Object.keys(S.faces).length ? S.faces : null, fk = faces ? hash(JSON.stringify(faces)) : "";
+    if (fk !== lastFaces) { out["public/faces"] = faces; lastFaces = fk; } if (key !== lastImg) { out["public/img"] = img; lastImg = key; }
     return out;
   }
-  const paths = { quiz: "host/quiz", nav: "host/nav", marks: "host/marks", revealed: "host/revealed", played: "host/played", assign: "host/assign", adjust: "host/adjust" };
+  const paths = { quiz: "host/quiz", nav: "host/nav", marks: "host/marks", revealed: "host/revealed", played: "host/played", assign: "host/assign", adjust: "host/adjust", photos: "host/photos", faces: "host/faces" };
   function act(ch) { // ch gebruikt korte paden, zoals "marks/v1/t1"
     const up = {};
     for (const [k, v] of Object.entries(ch || {})) { setPath(S, k, v); const [a, ...b] = k.split("/");
       up[[paths[a] || a, ...b].join("/")] = a === "quiz" || a === "nav" ? JSON.stringify(v) : v; }
-    for (const k of ["marks", "revealed", "played", "assign", "adjust", "teams", "members", "answers"]) if (S[k] == null) S[k] = {};
+    for (const k of ["marks", "revealed", "played", "assign", "adjust", "teams", "members", "answers", "photos", "faces"]) if (S[k] == null) S[k] = {};
     if (ch && ch.quiz) lastQuiz = up["host/quiz"];
     Object.assign(up, publicState());
     msg = ""; render();
@@ -83,9 +91,10 @@
     if (c.phase === "intro" || c.phase === "locked") { const n = todo(r); return n ? [(c.phase === "intro" ? "Toon vraag " : "Volgende: vraag ") + num(n), () => openQ(r, n)] : ["Naar nakijken", () => go(roundCur(r))]; }
     if (c.phase === "question") return ["Sluit antwoorden", () => go({ ...c, phase: "locked" }, { ["played/" + q.id]: true })];
     if (c.phase === "review") return ["Toon alle antwoorden", () => go({ phase: "answers", r: r.id }, { ["revealed/" + r.id]: true })];
+    if (c.phase === "answers" && !rs[ri + 1]) return ["Naar de winnaar", () => go({ phase: "final", step: 0 })]; // geen tussenstand: die zou de winnaar verklappen
     if (c.phase === "answers") return ["Toon tussenstand", () => go({ phase: "standings", r: r.id })];
-    if (c.phase === "standings") return rs[ri + 1] ? ["Start ronde " + (ri + 2), () => go({ phase: "intro", r: rs[ri + 1].id })] : ["Naar de eindstand", () => go({ phase: "final", step: 0 })];
-    if (c.phase === "final") { const t = table(), n = c.step || 0; return n < t.length ? ["Onthul " + (t[t.length - 1 - n].rank === 1 ? "de winnaar" : "plaats " + t[t.length - 1 - n].rank), () => go({ phase: "final", step: n + 1 })] : null; }
+    if (c.phase === "standings") return rs[ri + 1] ? ["Start ronde " + (ri + 2), () => go({ phase: "intro", r: rs[ri + 1].id })] : ["Naar de winnaar", () => go({ phase: "final", step: 0 })];
+    if (c.phase === "final") return c.step ? null : ["Onthul de winnaar", () => go({ phase: "final", step: 1 })];
     return null;
   }
   // Een stap terug zet een vraag nooit vanzelf weer open; dat doet alleen de knop "Vraag opnieuw beantwoorden".
@@ -99,11 +108,12 @@
   }
 
   // ---------- tab Spelen ----------
-  const NAMES = { lobby: "Teams melden zich aan", intro: "Ronde-intro", question: "Vraag staat open", locked: "De tijd is op", review: "Nakijken (teams zien nog niets)", answers: "Alle antwoorden in beeld", standings: "Tussenstand in beeld", final: "Eindstand" };
+  const NAMES = { lobby: "Teams melden zich aan", intro: "Ronde-intro", question: "Vraag staat open", locked: "De tijd is op", review: "Nakijken (teams zien nog niets)", answers: "Alle antwoorden in beeld", standings: "Tussenstand in beeld", final: "De winnaar" };
   function judge(r, q, big) {
     const alts = kind(r, q) === "open" ? q.answer.split("|").slice(1).map(x => x.trim()).filter(Boolean) : [], T = Object.entries(S.teams);
     return [h(big ? "h2" : "h3", {}, `${r.questions.indexOf(q) + 1}. ${q.text}`), kind(r, q) === "personal" ? h("blockquote", {}, q.quote) : null,
       h("p", { class: "key" }, "Goed antwoord: ", h("b", {}, answerOf(r, q) || "niet ingevuld"), alts.length ? ` (ook: ${alts.join(", ")})` : ""),
+      kind(r, q) === "order" && items(q).some(x => x.img) ? h("div", { class: "row" }, sorted(q).filter(x => x.img).map(x => h("img", { src: x.img, alt: x.name, title: x.name }))) : null,
       kind(r, q) === "personal" && !S.assign[q.person] ? h("p", { class: "warn" }, "Deze persoon zit nog niet in een team. Regel dat op het tabblad Teams, anders krijgt het eigen team wel punten.") : null,
       h("ul", { class: "judge" }, T.map(([t, x]) => { const vd = verdict(r, q, t), a = given(q, t), mark = ok => act({ ["marks/" + q.id + "/" + t]: { ok, a } });
         return h("li", {}, h("div", {}, h("b", {}, x.name), h("span", {}, readable(r, q, a) || "nog geen antwoord")), vd.excl ? h("em", {}, "eigen team") : kind(r, q) === "order" ? h("em", {}, `${vd.n} van ${vd.of} goed: ${Quiz.pts(vd.pts)}`) : h("div", { class: "pair" },
@@ -181,6 +191,33 @@
         : h("fieldset", {}, h("legend", {}, "Opties, vink het goede antwoord aan"), q.options.map((o, n) => h("div", { class: "row" }, h("input", { type: "radio", name: "c" + q.id, "aria-label": "Optie " + (n + 1) + " is goed", checked: q.correct === n, onchange: () => { q.correct = n; save(); } }), h("input", { "aria-label": "Optie " + (n + 1), value: o, oninput: e => { q.options[n] = e.target.value; save(); } })))),
         q.img ? h("div", { class: "row" }, h("img", { src: q.img, alt: "Foto bij deze vraag" }), h("button", { onclick: () => { q.img = ""; change(); } }, "Foto verwijderen")) : h("div", { class: "f" }, h("label", { for: "i" + q.id }, "Foto (optioneel)"), h("input", { id: "i" + q.id, type: "file", accept: "image/*", onchange: e => photo(q, e.target.files[0]) }))]);
   }
+  const readImage = file => new Promise((ok, no) => { const u = URL.createObjectURL(file), im = new Image(); im.onload = () => { URL.revokeObjectURL(u); ok(im); }; im.onerror = () => { URL.revokeObjectURL(u); no(new Error("onleesbaar")); }; im.src = u; });
+  const jpeg = (w, hh, draw, q) => { const c = h("canvas", { width: Math.round(w), height: Math.round(hh) }), x = c.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, c.width, c.height); draw(x, c); return c.toDataURL("image/jpeg", q); };
+  const setBusy = t => { busy = t; const e = document.getElementById("busy"); if (e) e.textContent = t; };
+  async function addPhotos(files) {
+    files = [...files]; const room = 40 - Object.keys(S.photos).length, bad = [], over = files.length - room; let error = "";
+    if (over > 0) files = files.slice(0, Math.max(0, room));
+    for (let i = 0; i < files.length; i++) { setBusy(`Foto ${i + 1} van ${files.length} uploaden…`);
+      let data; try { const im = await readImage(files[i]), z = Math.min(1, 1280 / Math.max(im.width, im.height)); data = jpeg(im.width * z, im.height * z, (x, c) => x.drawImage(im, 0, 0, c.width, c.height), .76); } catch { bad.push(files[i].name); continue; }
+      const k = newId(); try { await store.update({ ["host/photos/" + k]: data }); S.photos[k] = data; } catch (e) { error = "Uploaden mislukt: " + (Quiz.demo ? "in demomodus passen er maar weinig foto's." : e.message); break; } }
+    busy = [error, bad.length ? `Niet leesbaar, gebruik JPG of PNG: ${bad.join(", ")}.` : "", over > 0 ? `Het maximum is 40 foto's; ${over} niet toegevoegd.` : ""].filter(Boolean).join(" ") || "Alle foto's zijn opgeslagen."; render(true);
+  }
+  async function addFace(p, file) {
+    if (!file) return; let im; try { im = await readImage(file); } catch { return alert("Deze foto kan de browser niet lezen. Gebruik een JPG of PNG."); }
+    const slider = (label, min, max, val) => { const i = newId(), e = h("input", { id: i, type: "range", min, max, step: "any", value: String(val) }); return [e, h("label", { for: i }, label)]; };
+    const [zoom, l1] = slider("Inzoomen", 1, 6, 1), [px, l2] = slider("Links / rechts", 0, 1, .5), [py, l3] = slider("Omhoog / omlaag", 0, 1, im.height > im.width ? .25 : .5);
+    const draw = x => { const n = x.canvas.width, z = Math.min(im.width, im.height) / zoom.value; x.drawImage(im, (im.width - z) * px.value, (im.height - z) * py.value, z, z, 0, 0, n, n); };
+    const pre = h("canvas", { width: 280, height: 280, class: "crop" }), upd = () => draw(pre.getContext("2d")); [zoom, px, py].forEach(e => e.addEventListener("input", upd)); upd();
+    dialog("Portret van " + (p.name || "deelnemer"), [pre, l1, zoom, l2, px, l3, py], "Opslaan", () => { act({ ["faces/" + p.id]: jpeg(280, 280, draw, .82) }).then(() => { if (!msg) render(true); }); render(true); });
+  }
+  function photoPart() {
+    const l = Object.entries(S.photos).sort((a, b) => a[0] < b[0] ? -1 : 1);
+    return h("section", { class: "round", id: "sfeer" }, h("h2", {}, "Sfeerfoto's"), h("p", { class: "muted" }, "Te zien op de tv: op het wachtscherm, bij de start van een ronde en tijdens het nakijken."),
+      h("div", { class: "row" }, h("label", { class: "file" }, "Foto's toevoegen", h("input", { type: "file", accept: "image/*", multiple: true, "aria-label": "Sfeerfoto's toevoegen", onchange: e => addPhotos(e.target.files) })), h("span", { class: "muted" }, `${l.length} van maximaal 40`)),
+      h("p", { id: "busy", role: "status" }, busy),
+      l.length ? h("ul", { class: "thumbs" }, l.map(([k, d], i) => h("li", {}, h("img", { src: d, alt: "Sfeerfoto " + (i + 1) }), h("div", { class: "row" }, h("span", {}, "Foto " + (i + 1)), h("span", { class: "sp" }), h("button", { "aria-label": "Verwijder foto " + (i + 1), onclick: () => { if (confirm(`Foto ${i + 1} verwijderen?`)) { busy = ""; act({ ["photos/" + k]: null }); render(true); } } }, "×"))))) : null);
+  }
+  const roundPhoto = r => { const l = Object.keys(S.photos).sort(); return l.length ? h("div", { class: "f" }, h("label", { for: "f" + r.id }, "Foto bij de start van deze ronde"), h("div", { class: "row" }, h("select", { id: "f" + r.id, onchange: e => { r.photo = e.target.value; change(); } }, h("option", { value: "" }, "Willekeurig"), l.map((k, i) => h("option", { value: k, selected: r.photo === k }, "Foto " + (i + 1))), h("option", { value: "-", selected: r.photo === "-" }, "Geen foto")), S.photos[r.photo] ? h("img", { src: S.photos[r.photo], alt: "Gekozen foto" }) : null)) : null; };
   function paste(r) {
     const ta = h("textarea", { id: "plak", rows: 8 }), pers = r.type === "personal";
     dialog("Meerdere vragen plakken", [h("label", { for: "plak" }, "Eén vraag per regel, onderdelen gescheiden door een tab of puntkomma"), ta, h("p", { class: "muted" }, r.type === "price" ? "Vraag ; voorwerp = prijs ; voorwerp = prijs ; voorwerp = prijs" : pers ? "Vraag ; gegeven antwoord ; naam" : "Open: vraag ; antwoord. Meerkeuze: vraag ; goede antwoord ; fout ; fout ; fout. De opties worden automatisch geschud.")], "Toevoegen", () => {
@@ -194,16 +231,17 @@
   function edit() {
     const Z = S.quiz;
     return h("div", { class: "pad" }, h("p", { id: "saved", class: "muted", role: "status" }, dirty ? "Opslaan…" : "Alles is opgeslagen"),
-      h("section", { class: "round" }, h("h2", {}, "Deelnemers"), h("p", { class: "muted" }, "Deze namen zijn de antwoordopties in de persoonlijke ronde."),
-        h("div", { class: "people" }, Z.people.map((p, i) => h("div", { class: "row" }, h("input", { "aria-label": "Naam " + (i + 1), value: p.name, oninput: e => { p.name = e.target.value; save(); } }), h("button", { "aria-label": "Verwijder " + p.name, onclick: () => { if (confirm("Deelnemer verwijderen?")) { Z.people.splice(i, 1); change(); } } }, "×")))),
+      h("section", { class: "round" }, h("h2", {}, "Deelnemers"), h("p", { class: "muted" }, "Deze namen zijn de antwoordopties in de persoonlijke ronde. Een portret is optioneel."),
+        h("div", { class: "people" }, Z.people.map((p, i) => h("div", { class: "row" }, h("label", { class: "file" + (S.faces[p.id] ? " has" : "") }, S.faces[p.id] ? h("img", { src: S.faces[p.id], alt: "Portret van " + p.name }) : "Foto", h("input", { type: "file", accept: "image/*", "aria-label": "Portret voor " + (p.name || "deelnemer " + (i + 1)), onchange: e => addFace(p, e.target.files[0]) })), S.faces[p.id] ? h("button", { "aria-label": "Verwijder portret van " + p.name, onclick: () => { act({ ["faces/" + p.id]: null }); render(true); } }, "Foto weg") : null, h("input", { "aria-label": "Naam " + (i + 1), value: p.name, oninput: e => { p.name = e.target.value; save(); } }), h("button", { "aria-label": "Verwijder " + p.name, onclick: () => { if (confirm("Deelnemer verwijderen?")) { Z.people.splice(i, 1); if (S.faces[p.id]) act({ ["faces/" + p.id]: null }); change(); } } }, "×")))),
         h("button", { onclick: () => { Z.people.push({ id: newId(), name: "" }); change(); const a = root.querySelectorAll(".people input"); a[a.length - 1].focus(); } }, "Deelnemer toevoegen")),
+      photoPart(),
       Z.rounds.map((r, i) => h("section", { class: "round" }, h("div", { class: "row" }, h("h2", {}, `Ronde ${i + 1}: ${r.type === "personal" ? "persoonlijk" : r.type === "price" ? "prijsvolgorde" : "pubquiz"}`), h("span", { class: "sp" }),
           h("button", { "aria-label": "Ronde omhoog", disabled: !i, onclick: () => move(Z.rounds, i, -1) }, "↑"), h("button", { "aria-label": "Ronde omlaag", disabled: i === Z.rounds.length - 1, onclick: () => move(Z.rounds, i, 1) }, "↓"),
           h("button", { onclick: () => { if (confirm(`Ronde ${i + 1} met ${r.questions.length} vragen verwijderen?`)) { Z.rounds.splice(i, 1); change(); } } }, "Verwijder")),
-        field("Titel", r, "title"), r.questions.map((q, n) => qCard(r, q, n)), h("div", { class: "row" }, h("button", { onclick: () => { r.questions.push(blank(r)); change(); const a = [...root.querySelectorAll(".round")][i + 1].querySelectorAll(".qcard textarea"); a[a.length - 1].focus(); } }, "Vraag toevoegen"), h("button", { onclick: () => paste(r) }, "Meerdere plakken")))),
+        field("Titel", r, "title"), roundPhoto(r), r.questions.map((q, n) => qCard(r, q, n)), h("div", { class: "row" }, h("button", { onclick: () => { r.questions.push(blank(r)); change(); const a = [...root.querySelectorAll(".round:not(#sfeer)")][i + 1].querySelectorAll(".qcard textarea"); a[a.length - 1].focus(); } }, "Vraag toevoegen"), h("button", { onclick: () => paste(r) }, "Meerdere plakken")))),
       h("div", { class: "row" }, h("button", { class: "primary", onclick: () => addRound("quiz") }, "Pubquizronde toevoegen"), h("button", { class: "primary", onclick: () => addRound("personal") }, "Persoonlijke ronde toevoegen"), h("button", { class: "primary", onclick: () => addRound("price") }, "Prijsronde toevoegen")),
-      h("h3", {}, "Back-up en papier"), h("div", { class: "row" }, h("button", { onclick: () => { const a = h("a", { href: URL.createObjectURL(new Blob([JSON.stringify(Z)], { type: "application/json" })), download: "quizvragen.json" }); a.click(); } }, "Back-up downloaden"),
-        h("button", { onclick: () => { const f = h("input", { type: "file", accept: ".json" }); f.onchange = async () => { try { const z = JSON.parse(await f.files[0].text()); if (!Array.isArray(z.rounds) || !Array.isArray(z.people)) throw 0; if (confirm("Dit vervangt alle huidige vragen. Doorgaan?")) { S.quiz = z; change(); } } catch { alert("Dit is geen geldige back-up."); } }; f.click(); } }, "Back-up terugzetten"), h("button", { onclick: print }, "Printen met antwoorden")));
+      h("h3", {}, "Back-up en papier"), h("div", { class: "row" }, h("button", { onclick: () => { const a = h("a", { href: URL.createObjectURL(new Blob([JSON.stringify({ ...Z, photos: S.photos, faces: S.faces })], { type: "application/json" })), download: "quizvragen.json" }); a.click(); } }, "Back-up downloaden"),
+        h("button", { onclick: () => { const f = h("input", { type: "file", accept: ".json" }); f.onchange = async () => { try { const z = JSON.parse(await f.files[0].text()); if (!Array.isArray(z.rounds) || !Array.isArray(z.people)) throw 0; if (confirm("Dit vervangt alle huidige vragen. Foto's uit de back-up worden toegevoegd. Doorgaan?")) { const { photos, faces, ...rest } = z; S.quiz = rest; change(); for (const [p, l] of [["photos", photos], ["faces", faces]]) for (const [k, d] of Object.entries(l || {})) await act({ [p + "/" + k]: d }); render(true); } } catch { alert("Dit is geen geldige back-up."); } }; f.click(); } }, "Back-up terugzetten"), h("button", { onclick: print }, "Printen met antwoorden")));
   }
   function print() {
     show(document.getElementById("print"), h("h1", {}, Quiz.titel), S.quiz.rounds.map((r, i) => [h("h2", {}, `Ronde ${i + 1}: ${r.title}`), h("ol", {}, r.questions.map(q => h("li", {}, h("p", {}, q.text), q.quote && r.type === "personal" ? h("p", {}, `"${q.quote}"`) : null, optionsOf(r, q) && r.type !== "personal" ? h("p", {}, "Opties: " + optionsOf(r, q).join(" / ")) : null, h("p", {}, h("b", {}, "Antwoord: " + answerOf(r, q))))))])); window.print();
@@ -243,10 +281,12 @@
     const later = () => { clearTimeout(wait); wait = setTimeout(() => { render(); }, 30); };
     names.forEach(n => store.on(paths[n] || n, v => { if (sync[n]) { if (sync[n](v) && seen.has(n)) return; } else S[n] = v || {}; seen.add(n);
       if (seen.size === names.length) { later(); if (n === "answers" || n === "teams") answered(); } }));
+    // Foto's laden los van de rest, zodat het hostscherm er niet op hoeft te wachten.
+    for (const n of ["photos", "faces"]) store.on(paths[n], v => { S[n] = v || {}; if (tab === "edit") later(); if (n === "faces" && seen.size === names.length) { const p = publicState(); if ("public/faces" in p) store.update({ "public/faces": p["public/faces"], "public/view": p["public/view"] }).catch(() => {}); } });
     store.online(o => { online = o; later(); });
     if (Quiz.demo) render();
   }
-  let lastAns = ""; function answered() { const p = publicState(), a = p["public/answered"] + p["public/view"]; lastImg = null; if (a === lastAns) return; lastAns = a; store.update({ "public/answered": p["public/answered"], "public/view": p["public/view"] }).catch(() => {}); }
+  let lastAns = ""; function answered() { const keep = [lastImg, lastFaces], p = publicState(), a = p["public/answered"] + p["public/view"]; [lastImg, lastFaces] = keep; if (a === lastAns) return; lastAns = a; store.update({ "public/answered": p["public/answered"], "public/view": p["public/view"] }).catch(() => {}); }
 
   store.host(r => {
     if (r.ok) { if (!started) { started = true; start(); } return; }
