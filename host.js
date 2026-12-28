@@ -10,19 +10,24 @@
   const rounds = () => S.quiz.rounds.filter(r => r.questions.length);
   const find = () => { const c = S.nav.cur, rs = rounds(), ri = rs.findIndex(r => r.id === c.r), r = rs[ri], qi = r ? r.questions.findIndex(q => q.id === c.q) : -1; return { c, rs, ri, r, qi, q: r && r.questions[qi] }; };
   const person = pid => S.quiz.people.find(p => p.id === pid);
-  const kind = (r, q) => r.type === "personal" ? "personal" : r.type === "price" ? "order" : q.type;
+  const kind = (r, q) => r.type === "personal" ? "personal" : r.type === "price" ? "order" : r.type === "match" ? "match" : q.type;
   const items = q => (q.items || []).filter(x => x.name.trim() && Quiz.price(x.price) != null);
   const sorted = q => [...items(q)].sort((a, b) => Quiz.price(a.price) - Quiz.price(b.price));
   const shuffled = q => { const l = [...items(q)].sort((a, b) => a.id < b.id ? -1 : 1), g = sorted(q); return l.every((x, i) => Quiz.price(x.price) === Quiz.price(g[i].price)) ? l.reverse() : l; };
   const itemName = (q, k) => ((q.items || []).find(x => x.id === k) || {}).name || "?";
-  const readable = (r, q, a) => kind(r, q) === "order" && a ? a.split(",").map(k => itemName(q, k)).join(" → ") : a;
-  const maxPts = (r, q) => kind(r, q) === "order" && q.score !== "all" ? items(q).length : 1;
-  const answerOf = (r, q) => kind(r, q) === "order" ? sorted(q).map(x => `${x.name} (${Quiz.euro(Quiz.price(x.price))})`).join(" → ") : kind(r, q) === "personal" ? (person(q.person) || {}).name || "" : kind(r, q) === "mc" ? (q.options[q.correct] || "").trim() : q.answer.split("|")[0].trim();
+  // Matchvraag: x.id hoort bij de foto en x.nid bij de naam, zodat de telefoons niet kunnen zien wat bij elkaar hoort.
+  const pairs = q => (q.items || []).filter(x => x.name.trim() && x.img).sort((a, b) => a.id < b.id ? -1 : 1);
+  const picks = a => Object.fromEntries((a || "").split(",").filter(Boolean).map(p => p.split(":")));
+  const complete = (r, q, a) => kind(r, q) !== "match" ? !!a : pairs(q).every(x => picks(a)[x.id]);
+  const readable = (r, q, a) => kind(r, q) === "match" && a ? pairs(q).map((x, i) => `${i + 1}: ${(pairs(q).find(y => y.nid === picks(a)[x.id]) || { name: "niets" }).name}`).join(", ") : kind(r, q) === "order" && a ? a.split(",").map(k => itemName(q, k)).join(" → ") : a;
+  const maxPts = (r, q) => q.score !== "all" && kind(r, q) === "order" ? items(q).length : q.score !== "all" && kind(r, q) === "match" ? pairs(q).length : 1;
+  const answerOf = (r, q) => kind(r, q) === "match" ? pairs(q).map((x, i) => `${i + 1}: ${x.name}`).join(", ") : kind(r, q) === "order" ? sorted(q).map(x => `${x.name} (${Quiz.euro(Quiz.price(x.price))})`).join(" → ") : kind(r, q) === "personal" ? (person(q.person) || {}).name || "" : kind(r, q) === "mc" ? (q.options[q.correct] || "").trim() : q.answer.split("|")[0].trim();
   const optionsOf = (r, q) => kind(r, q) === "personal" ? S.quiz.people.map(p => p.name).filter(Boolean) : kind(r, q) === "mc" ? q.options.map(o => o.trim()).filter(Boolean) : null;
-  const problem = (r, q) => !q.text.trim() ? "vraag ontbreekt" : kind(r, q) === "order" ? (items(q).length < 2 ? "minstens 2 voorwerpen met prijs nodig" : (q.items || []).some(x => (x.name.trim() || x.price.trim() || x.img) && !items(q).includes(x)) ? "naam of geldige prijs ontbreekt" : "") : kind(r, q) === "personal" ? (!q.quote.trim() ? "antwoord ontbreekt" : !answerOf(r, q) ? "kies van wie het is" : "") : kind(r, q) === "mc" ? (optionsOf(r, q).length < 2 ? "te weinig opties" : !answerOf(r, q) ? "kies het goede antwoord" : "") : !answerOf(r, q) ? "antwoord ontbreekt" : "";
+  const problem = (r, q) => !q.text.trim() ? "vraag ontbreekt" : kind(r, q) === "match" ? (pairs(q).length < 2 ? "minstens 2 foto's met naam nodig" : q.items.some(x => (x.name.trim() || x.img) && !pairs(q).includes(x)) ? "foto of naam ontbreekt" : "") : kind(r, q) === "order" ? (items(q).length < 2 ? "minstens 2 voorwerpen met prijs nodig" : (q.items || []).some(x => (x.name.trim() || x.price.trim() || x.img) && !items(q).includes(x)) ? "naam of geldige prijs ontbreekt" : "") : kind(r, q) === "personal" ? (!q.quote.trim() ? "antwoord ontbreekt" : !answerOf(r, q) ? "kies van wie het is" : "") : kind(r, q) === "mc" ? (optionsOf(r, q).length < 2 ? "te weinig opties" : !answerOf(r, q) ? "kies het goede antwoord" : "") : !answerOf(r, q) ? "antwoord ontbreekt" : "";
   const given = (q, t) => (S.answers[q.id] || {})[t] || "";
   function verdict(r, q, t) { // true, false of null (nog beoordelen)
     const a = given(q, t), k = kind(r, q);
+    if (k === "match") { const g = pairs(q), p = picks(a), n = g.filter(x => { const y = g.find(z => z.nid === p[x.id]); return y && norm(y.name) === norm(x.name); }).length, all = g.length > 0 && n === g.length; return { ok: all, n, of: g.length, pts: q.score === "all" ? +all : n }; }
     if (k === "order") { const g = sorted(q), l = a ? a.split(",") : [], n = l.length === g.length ? g.filter((x, i) => { const y = g.find(z => z.id === l[i]); return y && Quiz.price(y.price) === Quiz.price(x.price); }).length : 0, all = g.length > 0 && n === g.length; return { ok: all, n, of: g.length, pts: q.score === "all" ? +all : n }; }
     if (k === "personal" && S.assign[q.person] === t) return { ok: false, excl: true };
     const m = (S.marks[q.id] || {})[t]; if (m && m.a === a) return { ok: m.ok, hand: true };
@@ -48,15 +53,15 @@
     if (r) v.round = { title: r.title || "Ronde " + (ri + 1), type: r.type, n: ri + 1, of: rs.length, count: r.questions.length, photo: r.photo || "" };
     if (["question", "locked"].includes(c.phase)) {
       if (!q) v.phase = "lobby"; else {
-        v.q = { id: q.id, num: qi + 1, total: r.questions.length, text: q.text, options: optionsOf(r, q), quote: kind(r, q) === "personal" ? q.quote : null, who: kind(r, q) === "personal" ? S.quiz.people.filter(p => p.name).map(p => p.id) : null, img: !!q.img || (kind(r, q) === "order" && items(q).some(x => x.img)), order: kind(r, q) === "order" ? shuffled(q).map(x => ({ k: x.id, name: x.name })) : null, again: c.phase === "question" && !!S.played[q.id] };
-        live = { qid: q.id, open: c.phase === "question" }; if (v.q.img) { img = { qid: q.id }; if (q.img && kind(r, q) !== "order") img.data = q.img; if (v.q.order) { img.items = {}; items(q).forEach(x => { if (x.img) img.items[x.id] = x.img; }); } }
-        ans = Object.keys(S.teams).filter(t => given(q, t));
+        v.q = { id: q.id, num: qi + 1, total: r.questions.length, text: q.text, options: optionsOf(r, q), quote: kind(r, q) === "personal" ? q.quote : null, who: kind(r, q) === "personal" ? S.quiz.people.filter(p => p.name).map(p => p.id) : null, match: kind(r, q) === "match" ? { photos: pairs(q).map(x => x.id), names: [...pairs(q)].sort((a, b) => a.name.localeCompare(b.name) || (a.nid < b.nid ? -1 : 1)).map(x => ({ k: x.nid, name: x.name.trim() })) } : null, img: kind(r, q) === "match" || !!q.img || (kind(r, q) === "order" && items(q).some(x => x.img)), order: kind(r, q) === "order" ? shuffled(q).map(x => ({ k: x.id, name: x.name })) : null, again: c.phase === "question" && !!S.played[q.id] };
+        live = { qid: q.id, open: c.phase === "question" }; if (v.q.img) { img = { qid: q.id }; if (q.img && !["order", "match"].includes(kind(r, q))) img.data = q.img; if (v.q.match) img.items = Object.fromEntries(pairs(q).map(x => [x.id, x.img])); if (v.q.order) { img.items = {}; items(q).forEach(x => { if (x.img) img.items[x.id] = x.img; }); } }
+        ans = Object.keys(S.teams).filter(t => complete(r, q, given(q, t)));
       }
     }
     if (c.phase === "answers" && r) { v.teams = Object.entries(S.teams).map(([id, t]) => ({ id, name: t.name }));
-      v.list = r.questions.map(q => ({ text: q.text, quote: kind(r, q) === "personal" ? q.quote : null, answer: answerOf(r, q), who: kind(r, q) === "personal" ? q.person : null, items: kind(r, q) === "order" ? sorted(q).map(x => ({ k: x.id, name: x.name, price: Quiz.euro(Quiz.price(x.price)) })) : null,
+      v.list = r.questions.map(q => ({ text: q.text, quote: kind(r, q) === "personal" ? q.quote : null, answer: answerOf(r, q), who: kind(r, q) === "personal" ? q.person : null, items: kind(r, q) === "match" ? pairs(q).map((x, i) => ({ k: x.id, name: `${i + 1}. ${x.name}` })) : kind(r, q) === "order" ? sorted(q).map(x => ({ k: x.id, name: x.name, price: Quiz.euro(Quiz.price(x.price)) })) : null,
         res: v.teams.map(({ id }) => { const x = verdict(r, q, id); return { ans: readable(r, q, given(q, id)), pts: points(r, q, id), max: maxPts(r, q), excl: !!x.excl, n: x.n ?? null, of: x.of ?? null }; }) }));
-      const pics = r.questions.filter(q => kind(r, q) === "order").flatMap(items).filter(x => x.img); if (pics.length) img = { qid: "ronde-" + r.id, items: Object.fromEntries(pics.map(x => [x.id, x.img])) };
+      const pics = r.questions.flatMap(q => kind(r, q) === "match" ? pairs(q) : kind(r, q) === "order" ? items(q).filter(x => x.img) : []); if (pics.length) img = { qid: "ronde-" + r.id, items: Object.fromEntries(pics.map(x => [x.id, x.img])) };
       v.sum = v.teams.map(({ id }) => r.questions.reduce((n, q) => n + points(r, q, id), 0)); }
     if (c.phase === "standings") v.table = table();
     if (c.phase === "final") { v.hidden = !c.step; v.table = c.step ? table().filter(x => x.rank === 1) : []; }
@@ -113,10 +118,11 @@
     const alts = kind(r, q) === "open" ? q.answer.split("|").slice(1).map(x => x.trim()).filter(Boolean) : [], T = Object.entries(S.teams);
     return [h(big ? "h2" : "h3", {}, `${r.questions.indexOf(q) + 1}. ${q.text}`), kind(r, q) === "personal" ? h("blockquote", {}, q.quote) : null,
       h("p", { class: "key" }, "Goed antwoord: ", h("b", {}, answerOf(r, q) || "niet ingevuld"), alts.length ? ` (ook: ${alts.join(", ")})` : ""),
+      kind(r, q) === "match" ? h("div", { class: "row" }, pairs(q).map((x, i) => h("figure", {}, h("img", { src: x.img, alt: "" }), h("figcaption", {}, `${i + 1}. ${x.name}`)))) : null,
       kind(r, q) === "order" && items(q).some(x => x.img) ? h("div", { class: "row" }, sorted(q).filter(x => x.img).map(x => h("img", { src: x.img, alt: x.name, title: x.name }))) : null,
       kind(r, q) === "personal" && !S.assign[q.person] ? h("p", { class: "warn" }, "Deze persoon zit nog niet in een team. Regel dat op het tabblad Teams, anders krijgt het eigen team wel punten.") : null,
       h("ul", { class: "judge" }, T.map(([t, x]) => { const vd = verdict(r, q, t), a = given(q, t), mark = ok => act({ ["marks/" + q.id + "/" + t]: { ok, a } });
-        return h("li", {}, h("div", {}, h("b", {}, x.name), h("span", {}, readable(r, q, a) || "nog geen antwoord")), vd.excl ? h("em", {}, "eigen team") : kind(r, q) === "order" ? h("em", {}, `${vd.n} van ${vd.of} goed: ${Quiz.pts(vd.pts)}`) : h("div", { class: "pair" },
+        return h("li", {}, h("div", {}, h("b", {}, x.name), h("span", {}, readable(r, q, a) || "nog geen antwoord")), vd.excl ? h("em", {}, "eigen team") : ["order", "match"].includes(kind(r, q)) ? h("em", {}, `${vd.n} van ${vd.of} goed: ${Quiz.pts(vd.pts)}`) : h("div", { class: "pair" },
           h("button", { "aria-pressed": String(vd.ok === true), "aria-label": `Goed voor ${x.name}, vraag ${r.questions.indexOf(q) + 1}`, class: "good", onclick: () => mark(true) }, "Goed"), h("button", { "aria-pressed": String(vd.ok === false && (!!a || !!vd.hand)), "aria-label": `Fout voor ${x.name}, vraag ${r.questions.indexOf(q) + 1}`, class: "bad", onclick: () => mark(false) }, "Fout"))); }))];
   }
   function play() {
@@ -162,7 +168,13 @@
 
   // ---------- tab Vragen ----------
   const thing = (name, price) => ({ id: Math.random().toString(36).slice(2, 8).padEnd(6, "0"), name: name || "", price: price || "", img: "" });
-  const blank = r => ({ id: newId(), type: "open", text: "", answer: "", options: ["", "", "", ""], correct: -1, quote: "", person: "", img: "", ...(r.type === "price" ? { text: "Zet op volgorde van goedkoop naar duur", score: "each", items: [thing(), thing(), thing(), thing(), thing()] } : {}) });
+  const blank = r => ({ id: newId(), type: "open", text: "", answer: "", options: ["", "", "", ""], correct: -1, quote: "", person: "", img: "", ...(r.type === "price" ? { text: "Zet op volgorde van goedkoop naar duur", score: "each", items: [thing(), thing(), thing(), thing(), thing()] } : r.type === "match" ? { text: "Welke naam hoort bij welke foto?", score: "each", items: [] } : {}) });
+  const pair = (name, img) => ({ ...thing(name), nid: thing().id, img: img || "" }), MAXPAIR = 10;
+  async function addPairs(q, files) {
+    files = [...files]; const room = MAXPAIR - q.items.length, bad = [];
+    for (const f of files.slice(0, room)) { try { const im = await readImage(f), z = Math.min(1, 800 / Math.max(im.width, im.height)); q.items.push(pair(f.name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").trim(), jpeg(im.width * z, im.height * z, (x, c) => x.drawImage(im, 0, 0, c.width, c.height), .74))); } catch { bad.push(f.name); } }
+    change(); const m = [bad.length ? "Niet leesbaar, gebruik JPG of PNG: " + bad.join(", ") + "." : "", files.length > room ? `Een vraag heeft maximaal ${MAXPAIR} foto's; de rest is niet toegevoegd.` : ""].filter(Boolean).join("\n"); if (m) alert(m);
+  }
   const saved = () => { const e = document.getElementById("saved"); if (e) e.textContent = dirty ? "Opslaan…" : "Alles is opgeslagen"; };
   const save = now => { dirty = true; saved(); clearTimeout(saveT); saveT = setTimeout(flush, now ? 0 : 500); };
   const flush = () => { clearTimeout(saveT); if (!dirty) return; dirty = false; const keep = tab === "edit"; const up = {}; const s = JSON.stringify(S.quiz); lastQuiz = s; up["host/quiz"] = s; Object.assign(up, publicState());
@@ -179,6 +191,10 @@
         h("button", { onclick: () => { if (!(q.text || q.quote || q.answer) || confirm("Deze vraag verwijderen?")) { r.questions.splice(i, 1); change(); } } }, "Verwijder")),
       field("Vraag", q, "text", r.type === "personal" ? "Wat was je slechtste aankoop van 2026?" : "", true),
       r.type === "personal" ? [field("Gegeven antwoord (dit komt in beeld)", q, "quote", "", false), h("div", { class: "f" }, h("label", { for: "p" + q.id }, "Van wie is dit antwoord?"), h("select", { id: "p" + q.id, onchange: e => { q.person = e.target.value; save(); } }, h("option", { value: "" }, "Kies een persoon"), S.quiz.people.map(p => h("option", { value: p.id, selected: p.id === q.person }, p.name || "(zonder naam)"))))]
+      : r.type === "match" ? [h("p", { class: "muted" }, "Voeg de foto's toe en zet bij elke foto de juiste naam. De bestandsnaam wordt alvast ingevuld. De quiz schudt zelf."),
+        q.items.length ? h("ul", { class: "thumbs pairs" }, q.items.map((x, n) => h("li", {}, x.img ? h("img", { src: x.img, alt: "Foto " + (n + 1) }) : null, h("div", { class: "row" }, h("input", { "aria-label": "Naam bij foto " + (n + 1), placeholder: "Naam", value: x.name, oninput: e => { x.name = e.target.value; save(); } }), h("button", { "aria-label": "Verwijder foto " + (n + 1), onclick: () => { q.items.splice(n, 1); change(); } }, "×"))))) : null,
+        h("div", { class: "row" }, q.items.length < MAXPAIR ? h("label", { class: "file" }, "Foto's toevoegen", h("input", { type: "file", accept: "image/*", multiple: true, "aria-label": "Foto's toevoegen aan vraag " + (i + 1), onchange: e => addPairs(q, e.target.files) })) : null, h("span", { class: "muted" }, `${q.items.length} van maximaal ${MAXPAIR}`)),
+        h("div", { class: "f" }, h("label", { for: "s" + q.id }, "Punten"), h("select", { id: "s" + q.id, onchange: e => { q.score = e.target.value; save(); } }, h("option", { value: "each", selected: q.score !== "all" }, "1 punt per goede combinatie"), h("option", { value: "all", selected: q.score === "all" }, "1 punt als alles klopt")))]
       : r.type === "price" ? [h("fieldset", {}, h("legend", {}, "Voorwerpen, in willekeurige volgorde (de quiz sorteert en schudt zelf)"), q.items.map((x, n) => { const bad = () => x.price.trim() && Quiz.price(x.price) == null; return h("div", { class: "row thing" },
           h("input", { "aria-label": "Voorwerp " + (n + 1), placeholder: "Voorwerp " + (n + 1), value: x.name, oninput: e => { x.name = e.target.value; save(); } }),
           h("input", { class: "price", inputmode: "decimal", "aria-label": "Prijs van voorwerp " + (n + 1), placeholder: "Prijs in €", value: x.price, "aria-invalid": bad() ? "true" : null, oninput: e => { x.price = e.target.value; e.target.setAttribute("aria-invalid", String(!!bad())); save(); } }),
@@ -227,7 +243,7 @@
         else if (p.filter(Boolean).length > 2) { q.type = "mc"; const o = p.slice(1).filter(Boolean), good = o[0]; for (let i = o.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [o[i], o[j]] = [o[j], o[i]]; } q.options = o; q.correct = o.indexOf(good); }
         else q.answer = p[1] || ""; r.questions.push(q); }); change(); });
   }
-  const addRound = type => { S.quiz.rounds.push({ id: newId(), type, title: type === "personal" ? "Wie zei dat?" : type === "price" ? "Van goedkoop naar duur" : "Pubquiz", questions: [] }); change(); };
+  const addRound = type => { S.quiz.rounds.push({ id: newId(), type, title: type === "personal" ? "Wie zei dat?" : type === "price" ? "Van goedkoop naar duur" : type === "match" ? "Welke kroeg is dit?" : "Pubquiz", questions: [] }); change(); };
   function edit() {
     const Z = S.quiz;
     return h("div", { class: "pad" }, h("p", { id: "saved", class: "muted", role: "status" }, dirty ? "Opslaan…" : "Alles is opgeslagen"),
@@ -235,11 +251,11 @@
         h("div", { class: "people" }, Z.people.map((p, i) => h("div", { class: "row" }, h("label", { class: "file" + (S.faces[p.id] ? " has" : "") }, S.faces[p.id] ? h("img", { src: S.faces[p.id], alt: "Portret van " + p.name }) : "Foto", h("input", { type: "file", accept: "image/*", "aria-label": "Portret voor " + (p.name || "deelnemer " + (i + 1)), onchange: e => addFace(p, e.target.files[0]) })), S.faces[p.id] ? h("button", { "aria-label": "Verwijder portret van " + p.name, onclick: () => { act({ ["faces/" + p.id]: null }); render(true); } }, "Foto weg") : null, h("input", { "aria-label": "Naam " + (i + 1), value: p.name, oninput: e => { p.name = e.target.value; save(); } }), h("button", { "aria-label": "Verwijder " + p.name, onclick: () => { if (confirm("Deelnemer verwijderen?")) { Z.people.splice(i, 1); if (S.faces[p.id]) act({ ["faces/" + p.id]: null }); change(); } } }, "×")))),
         h("button", { onclick: () => { Z.people.push({ id: newId(), name: "" }); change(); const a = root.querySelectorAll(".people input"); a[a.length - 1].focus(); } }, "Deelnemer toevoegen")),
       photoPart(),
-      Z.rounds.map((r, i) => h("section", { class: "round" }, h("div", { class: "row" }, h("h2", {}, `Ronde ${i + 1}: ${r.type === "personal" ? "persoonlijk" : r.type === "price" ? "prijsvolgorde" : "pubquiz"}`), h("span", { class: "sp" }),
+      Z.rounds.map((r, i) => h("section", { class: "round" }, h("div", { class: "row" }, h("h2", {}, `Ronde ${i + 1}: ${r.type === "personal" ? "persoonlijk" : r.type === "price" ? "prijsvolgorde" : r.type === "match" ? "foto's matchen" : "pubquiz"}`), h("span", { class: "sp" }),
           h("button", { "aria-label": "Ronde omhoog", disabled: !i, onclick: () => move(Z.rounds, i, -1) }, "↑"), h("button", { "aria-label": "Ronde omlaag", disabled: i === Z.rounds.length - 1, onclick: () => move(Z.rounds, i, 1) }, "↓"),
           h("button", { onclick: () => { if (confirm(`Ronde ${i + 1} met ${r.questions.length} vragen verwijderen?`)) { Z.rounds.splice(i, 1); change(); } } }, "Verwijder")),
-        field("Titel", r, "title"), roundPhoto(r), r.questions.map((q, n) => qCard(r, q, n)), h("div", { class: "row" }, h("button", { onclick: () => { r.questions.push(blank(r)); change(); const a = [...root.querySelectorAll(".round:not(#sfeer)")][i + 1].querySelectorAll(".qcard textarea"); a[a.length - 1].focus(); } }, "Vraag toevoegen"), h("button", { onclick: () => paste(r) }, "Meerdere plakken")))),
-      h("div", { class: "row" }, h("button", { class: "primary", onclick: () => addRound("quiz") }, "Pubquizronde toevoegen"), h("button", { class: "primary", onclick: () => addRound("personal") }, "Persoonlijke ronde toevoegen"), h("button", { class: "primary", onclick: () => addRound("price") }, "Prijsronde toevoegen")),
+        field("Titel", r, "title"), roundPhoto(r), r.questions.map((q, n) => qCard(r, q, n)), h("div", { class: "row" }, h("button", { onclick: () => { r.questions.push(blank(r)); change(); const a = [...root.querySelectorAll(".round:not(#sfeer)")][i + 1].querySelectorAll(".qcard textarea"); a[a.length - 1].focus(); } }, "Vraag toevoegen"), r.type === "match" ? null : h("button", { onclick: () => paste(r) }, "Meerdere plakken")))),
+      h("div", { class: "row" }, h("button", { class: "primary", onclick: () => addRound("quiz") }, "Pubquizronde toevoegen"), h("button", { class: "primary", onclick: () => addRound("personal") }, "Persoonlijke ronde toevoegen"), h("button", { class: "primary", onclick: () => addRound("price") }, "Prijsronde toevoegen"), h("button", { class: "primary", onclick: () => addRound("match") }, "Matchronde toevoegen")),
       h("h3", {}, "Back-up en papier"), h("div", { class: "row" }, h("button", { onclick: () => { const a = h("a", { href: URL.createObjectURL(new Blob([JSON.stringify({ ...Z, photos: S.photos, faces: S.faces })], { type: "application/json" })), download: "quizvragen.json" }); a.click(); } }, "Back-up downloaden"),
         h("button", { onclick: () => { const f = h("input", { type: "file", accept: ".json" }); f.onchange = async () => { try { const z = JSON.parse(await f.files[0].text()); if (!Array.isArray(z.rounds) || !Array.isArray(z.people)) throw 0; if (confirm("Dit vervangt alle huidige vragen. Foto's uit de back-up worden toegevoegd. Doorgaan?")) { const { photos, faces, ...rest } = z; S.quiz = rest; change(); for (const [p, l] of [["photos", photos], ["faces", faces]]) for (const [k, d] of Object.entries(l || {})) await act({ [p + "/" + k]: d }); render(true); } } catch { alert("Dit is geen geldige back-up."); } }; f.click(); } }, "Back-up terugzetten"), h("button", { onclick: print }, "Printen met antwoorden")));
   }
