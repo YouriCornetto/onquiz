@@ -2,7 +2,7 @@
 (function () {
   const cfg = window.QUIZ_CONFIG || { firebase: {} };
   const demo = !(cfg.firebase && cfg.firebase.apiKey);
-  const Q = window.Quiz = { titel: cfg.titel || "Quiz", demo, versie: 6 };
+  const Q = window.Quiz = { titel: cfg.titel || "Quiz", demo, versie: 7 };
   // Draait dit scherm nog een oudere versie dan het hostscherm? Dan één keer vers laden.
   Q.check = v => {
     if (!v || !v.versie || v.versie <= Q.versie) return;
